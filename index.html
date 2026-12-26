@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NORTH ATLANTIC STORM — Three.js WebGPU Ocean</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23071018'/%3E%3Cpath d='M3 21c4-4 7 4 11 0s7-4 11 0 3 2 4 1v5H3v-6z' fill='%2329b6d8'/%3E%3Cpath d='M16 6l5 10h-10l5-10z' fill='%23ffae42'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.175.0/build/three.webgpu.js",
+        "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.175.0/build/three.webgpu.js",
+        "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.175.0/build/three.tsl.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.175.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      --glass: rgba(8, 14, 21, 0.72);
+      --glass-strong: rgba(7, 12, 19, 0.86);
+      --border: rgba(154, 196, 224, 0.16);
+      --border-strong: rgba(154, 196, 224, 0.28);
+      --text: rgba(239, 245, 250, 0.94);
+      --muted: rgba(166, 189, 206, 0.70);
+      --cyan: #38e2ff;
+      --emerald: #2af096;
+      --amber: #ffae42;
+      --amber-soft: rgba(255, 174, 66, 0.18);
+      --danger: #ff584d;
+      --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+      --display: 'Chakra Petch', 'Inter', sans-serif;
+      --sans: 'Inter', system-ui, -apple-system, sans-serif;
+      --shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060a10;
+      color: var(--text);
+      font-family: var(--sans);
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+    #canvas-container canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+    #canvas-container canvas:active { cursor: grabbing; }
+
+    /* Splash Loader */
+    #loader {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: radial-gradient(circle at 50% 42%, #142230 0%, #060b11 66%, #03060a 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      transition: opacity 0.55s ease, visibility 0.55s ease;
+    }
+    #loader.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .loader-title {
+      font-family: var(--display);
+      font-size: clamp(22px, 3.2vw, 34px);
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      color: #f3f7fa;
+      text-shadow: 0 0 28px rgba(56, 226, 255, 0.22);
+    }
+    .loader-sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      color: var(--amber);
+      text-transform: uppercase;
+    }
+    .loader-bar {
+      width: min(290px, 72vw);
+      height: 2px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      position: relative;
+      border-radius: 2px;
+    }
+    .loader-bar::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      width: 42%;
+      background: linear-gradient(90deg, transparent, var(--cyan), var(--amber), transparent);
+      animation: loaderScan 1.15s ease-in-out infinite;
+    }
+    @keyframes loaderScan {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(260%); }
+    }
+    #loader-status {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+    #loader-error {
+      max-width: min(520px, 88vw);
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 88, 77, 0.45);
+      background: rgba(80, 16, 16, 0.48);
+      color: #ffd5d2;
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.5;
+      display: none;
+    }
+
+    /* HUD Wrapper */
+    #hud-root {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      transition: opacity 0.28s ease;
+    }
+    #hud-root.hud-hidden { opacity: 0; }
+    #hud-root.hud-hidden .interactive { pointer-events: none; }
+    .interactive { pointer-events: auto; }
+
+    /* Top-left telemetry pill */
+    .telemetry-card {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 10px 13px;
+      min-width: 248px;
+      border-radius: 13px;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      -webkit-font-smoothing: antialiased;
+      box-shadow: var(--shadow);
+    }
+    .telemetry-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .backend-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      border: 1px solid rgba(42, 240, 150, 0.35);
+      background: rgba(42, 240, 150, 0.12);
+      color: var(--emerald);
+    }
+    .backend-badge::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+    .backend-badge.fallback {
+      border-color: rgba(255, 174, 66, 0.42);
+      background: rgba(255, 174, 66, 0.14);
+      color: var(--amber);
+    }
+    .fps-pill {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text);
+      display: flex;
+      gap: 7px;
+      align-items: baseline;
+    }
+    .fps-pill span.ms {
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(4, auto);
+      gap: 6px 12px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(154, 196, 224, 0.12);
+      font-family: var(--mono);
+    }
+    .metric {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .metric-label {
+      font-size: 9px;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .metric-val {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #f4f8fc;
+    }
+    .metric-val.amber { color: var(--amber); }
+    .metric-val.cyan { color: var(--cyan); }
+    .metric-val.emerald { color: var(--emerald); }
+
+    /* Top-right floating action bar */
+    .action-bar {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 7px;
+      max-width: calc(100vw - 290px);
+    }
+    .action-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--glass);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease, color 0.16s ease;
+    }
+    .action-btn:hover {
+      background: rgba(20, 34, 48, 0.85);
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+    .action-btn:active { transform: translateY(0); }
+    .action-btn.active {
+      border-color: rgba(56, 226, 255, 0.55);
+      background: rgba(16, 48, 66, 0.82);
+      color: #dcfaff;
+    }
+    .action-btn.amber.active {
+      border-color: rgba(255, 174, 66, 0.55);
+      background: rgba(66, 42, 12, 0.82);
+      color: #ffdfa8;
+    }
+    .kbd {
+      font-size: 9px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.10);
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    /* Bottom-left subtle legend */
+    .control-legend {
+      position: fixed;
+      left: 14px;
+      bottom: 14px;
+      padding: 7px 11px;
+      border-radius: 10px;
+      background: rgba(6, 11, 17, 0.56);
+      border: 1px solid rgba(154, 196, 224, 0.12);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      max-width: min(680px, calc(100vw - 28px));
+    }
+    .control-legend b {
+      color: rgba(235, 243, 250, 0.9);
+      font-weight: 600;
+    }
+
+    /* Bottom-center subtle waypoint notification toast */
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: 58px;
+      transform: translateX(-50%) translateY(10px);
+      padding: 7px 15px;
+      border-radius: 999px;
+      background: rgba(9, 20, 30, 0.84);
+      border: 1px solid rgba(42, 240, 150, 0.36);
+      color: #d6fff0;
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      backdrop-filter: blur(12px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      box-shadow: var(--shadow);
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Right-side Collapsible Glassmorphic Graphics Settings Panel */
+    #settings-drawer {
+      position: fixed;
+      top: 58px;
+      right: 14px;
+      bottom: 14px;
+      width: min(334px, calc(100vw - 28px));
+      border-radius: 16px;
+      background: var(--glass-strong);
+      border: 1px solid var(--border-strong);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: translateX(calc(100% + 26px));
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+    }
+    #settings-drawer.open {
+      transform: translateX(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .drawer-header {
+      padding: 13px 15px 11px;
+      border-bottom: 1px solid rgba(154, 196, 224, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .drawer-title {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .drawer-title h2 {
+      font-family: var(--display);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #f4f8fc;
+    }
+    .drawer-title span {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      color: var(--muted);
+    }
+    .close-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      font-size: 14px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .close-btn:hover { background: rgba(255, 255, 255, 0.12); }
+
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+    .drawer-body::-webkit-scrollbar { width: 5px; }
+    .drawer-body::-webkit-scrollbar-thumb {
+      background: rgba(154, 196, 224, 0.22);
+      border-radius: 99px;
+    }
+
+    .preset-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .preset-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .custom-chip {
+      padding: 1px 6px;
+      border-radius: 99px;
+      font-size: 9px;
+      background: rgba(255, 174, 66, 0.18);
+      border: 1px solid rgba(255, 174, 66, 0.4);
+      color: var(--amber);
+      display: none;
+    }
+    .custom-chip.visible { display: inline-block; }
+
+    .preset-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+    .preset-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      border-radius: 8px;
+      padding: 6px 4px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .preset-btn:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.09);
+    }
+    .preset-btn.active {
+      color: #04151c;
+      background: linear-gradient(135deg, #38e2ff, #2af096);
+      border-color: transparent;
+      box-shadow: 0 0 14px rgba(56, 226, 255, 0.32);
+    }
+
+    .group-title {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      padding-top: 8px;
+      border-top: 1px solid rgba(154, 196, 224, 0.12);
+    }
+
+    .control-item {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .control-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      color: rgba(235, 243, 250, 0.90);
+    }
+    .control-label small {
+      display: block;
+      font-size: 9.5px;
+      color: var(--muted);
+      font-weight: 400;
+      margin-top: 1px;
+    }
+    .control-val {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--amber);
+      white-space: nowrap;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      border-radius: 99px;
+      background: rgba(154, 196, 224, 0.22);
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #e9f7ff;
+      border: 2px solid var(--cyan);
+      box-shadow: 0 0 8px rgba(56, 226, 255, 0.55);
+      cursor: pointer;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #e9f7ff;
+      border: 2px solid var(--cyan);
+      cursor: pointer;
+    }
+
+    select.ctrl-select {
+      width: 100%;
+      padding: 6px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(13, 22, 33, 0.92);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 11px;
+      outline: none;
+      cursor: pointer;
+    }
+    select.ctrl-select:focus { border-color: var(--cyan); }
+
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 9px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(154, 196, 224, 0.10);
+    }
+    .toggle-row .toggle-text {
+      font-size: 11.2px;
+      color: rgba(235, 243, 250, 0.92);
+      line-height: 1.25;
+    }
+    .toggle-row .toggle-text small {
+      display: block;
+      font-size: 9.2px;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 34px;
+      height: 19px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      border-radius: 99px;
+      background: rgba(154, 196, 224, 0.22);
+      cursor: pointer;
+      transition: background 0.18s ease;
+    }
+    .slider::before {
+      content: '';
+      position: absolute;
+      height: 13px;
+      width: 13px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #e9f2f7;
+      transition: transform 0.18s ease;
+    }
+    .switch input:checked + .slider {
+      background: linear-gradient(90deg, var(--cyan), var(--emerald));
+    }
+    .switch input:checked + .slider::before {
+      transform: translateX(15px);
+      background: #04131a;
+    }
+
+    .drawer-btn {
+      appearance: none;
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: 9px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .drawer-btn.lightning {
+      border: 1px solid rgba(114, 210, 255, 0.45);
+      background: linear-gradient(135deg, rgba(45, 118, 178, 0.35), rgba(112, 186, 255, 0.22));
+      color: #dcf4ff;
+    }
+    .drawer-btn.lightning:hover {
+      background: linear-gradient(135deg, rgba(56, 150, 220, 0.48), rgba(145, 208, 255, 0.32));
+    }
+    .drawer-btn.reset {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+    }
+    .drawer-btn.reset:hover {
+      color: var(--text);
+      border-color: var(--border-strong);
+      background: rgba(255, 255, 255, 0.09);
+    }
+
+    .drawer-footer {
+      padding: 10px 14px;
+      border-top: 1px solid rgba(154, 196, 224, 0.14);
+      flex-shrink: 0;
+    }
+
+    /* Quick reveal button when HUD hidden */
+    #hud-reveal {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 25;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+    #hud-reveal.visible {
+      opacity: 0.72;
+      pointer-events: auto;
+    }
+    #hud-reveal.visible:hover { opacity: 1; }
+
+    @media (max-width: 720px) {
+      .telemetry-card { min-width: 196px; padding: 8px 10px; }
+      .action-bar { max-width: calc(100vw - 214px); }
+      .action-btn span.hide-sm { display: none; }
+      .control-legend { display: none; }
+      #settings-drawer { top: auto; height: 64vh; }
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Splash Loader -->
+  <div id="loader">
+    <div class="loader-title">NORTH ATLANTIC STORM</div>
+    <div class="loader-sub">Three.js WebGPU · TSL Physical Ocean Engine</div>
+    <div class="loader-bar"></div>
+    <div id="loader-status">Menginisialisasi WebGPURenderer &amp; shader TSL...</div>
+    <div id="loader-error"></div>
+  </div>
+
+  <!-- Main HUD -->
+  <div id="hud-root">
+    <!-- Top-Left Telemetry -->
+    <div class="telemetry-card interactive">
+      <div class="telemetry-top">
+        <div class="backend-badge" id="backend-badge">INIT</div>
+        <div class="fps-pill">
+          <span id="stat-fps">-- FPS</span>
+          <span class="ms" id="stat-ms">-- ms</span>
+        </div>
+      </div>
+      <div class="telemetry-grid">
+        <div class="metric">
+          <span class="metric-label">TRIS</span>
+          <span class="metric-val" id="stat-tris">--</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">KEC</span>
+          <span class="metric-val amber" id="stat-speed">0.0 kn</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">ARAH</span>
+          <span class="metric-val cyan" id="stat-heading">000°</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">BUOY</span>
+          <span class="metric-val emerald" id="stat-buoy">-- m</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top-Right Action Bar -->
+    <div class="action-bar interactive">
+      <button class="action-btn" id="btn-settings" title="Buka Pengaturan Grafis (G)">
+        ⚙ <span class="hide-sm">Setingan Grafis</span> <span class="kbd">G</span>
+      </button>
+      <button class="action-btn" id="btn-lightning" title="Sambarkan Petir Sekarang (K)">
+        ⚡ <span class="hide-sm">Petir</span> <span class="kbd">K</span>
+      </button>
+      <button class="action-btn active" id="btn-autopilot" title="Autopilot Jalur Pelampung (P)">
+        🧭 <span class="hide-sm">Autopilot</span> <span class="kbd">P</span>
+      </button>
+      <button class="action-btn amber" id="btn-audio" title="Suara Badai Prosedural (M)">
+        🔊 <span class="hide-sm" id="audio-label">Suara</span> <span class="kbd">M</span>
+      </button>
+      <button class="action-btn" id="btn-hud" title="Mode Sinematik / Sembunyikan HUD (H)">
+        👁 <span class="hide-sm">HUD</span> <span class="kbd">H</span>
+      </button>
+    </div>
+
+    <!-- Bottom-Left Legend -->
+    <div class="control-legend">
+      <span><b>WASD / Panah</b> Kemudi Kapal</span>
+      <span><b>Drag Mouse</b> Orbit Kamera</span>
+      <span><b>Scroll</b> Zoom</span>
+      <span><b>L</b> Lampu Sorot</span>
+      <span><b>F</b> Klakson</span>
+      <span><b>K</b> Petir</span>
+      <span><b>H</b> Sinematik</span>
+      <span><b>G</b> Setingan Grafis</span>
+    </div>
+
+    <!-- Waypoint / Event Toast -->
+    <div id="toast"></div>
+
+    <!-- Right Collapsible Graphics Settings Panel -->
+    <aside id="settings-drawer" class="interactive" aria-label="Pengaturan Grafis">
+      <div class="drawer-header">
+        <div class="drawer-title">
+          <h2>Pengaturan Grafis</h2>
+          <span>Real-time WebGPU &amp; TSL Ocean Tuning</span>
+        </div>
+        <button class="close-btn" id="btn-close-settings" title="Tutup">×</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Presets -->
+        <div class="preset-section">
+          <div class="preset-header">
+            <span>Preset Kualitas</span>
+            <span class="custom-chip" id="custom-chip">CUSTOM</span>
+          </div>
+          <div class="preset-row">
+            <button class="preset-btn" data-preset="low">Low</button>
+            <button class="preset-btn" data-preset="medium">Medium</button>
+            <button class="preset-btn active" data-preset="high">High</button>
+            <button class="preset-btn" data-preset="ultra">Ultra</button>
+          </div>
+        </div>
+
+        <div class="group-title">Rendering &amp; Geometri Laut</div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Skala Resolusi (Render Scale)<small>Memengaruhi ketajaman &amp; beban GPU</small></div>
+            <span class="control-val" id="val-renderScale">1.00x</span>
+          </div>
+          <input type="range" id="ctrl-renderScale" min="0.5" max="1.75" step="0.05" value="1.0" />
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Kepadatan Mesh Laut<small>Resolusi cincin radial Gerstner 3D</small></div>
+            <span class="control-val" id="val-oceanMesh">High</span>
+          </div>
+          <select class="ctrl-select" id="ctrl-oceanMesh">
+            <option value="low">Low (~24k tris)</option>
+            <option value="medium">Medium (~53k tris)</option>
+            <option value="high" selected>High (~100k tris)</option>
+            <option value="ultra">Ultra (~170k tris)</option>
+          </select>
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Detail Riak Mikro &amp; Glitter<small>Oktav normal kapiler analitik (1–5)</small></div>
+            <span class="control-val" id="val-microOctaves">4.0</span>
+          </div>
+          <input type="range" id="ctrl-microOctaves" min="1" max="5" step="0.5" value="4" />
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Kualitas Busa &amp; Jejak Wake<small>Crest foam seluler &amp; jejak baling-baling</small></div>
+            <span class="control-val" id="val-foamQuality">Ultra Cellular</span>
+          </div>
+          <select class="ctrl-select" id="ctrl-foamQuality">
+            <option value="low">Rendah</option>
+            <option value="medium">Sedang</option>
+            <option value="ultra" selected>Ultra Cellular</option>
+          </select>
+        </div>
+
+        <div class="group-title">Pencahayaan &amp; Atmosfer</div>
+
+        <div class="toggle-row">
+          <div class="toggle-text">
+            Pantulan Cahaya Dinamis Air
+            <small>Searchlight, lampu buritan, mercusuar, buoy &amp; petir</small>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ctrl-dynamicLights" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Intensitas Pantulan Dinamis</div>
+            <span class="control-val" id="val-dynamicLightsIntensity">1.00x</span>
+          </div>
+          <input type="range" id="ctrl-dynamicLightsIntensity" min="0.2" max="1.8" step="0.05" value="1.0" />
+        </div>
+
+        <div class="toggle-row">
+          <div class="toggle-text">
+            Volumetric Searchlight &amp; Bayangan
+            <small>Kerucut kabut lampu sorot &amp; pencahayaan kapal</small>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ctrl-volumetric" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Partikel Semburan &amp; Hujan Badai<small>GPU rain streaks &amp; bow sea-spray</small></div>
+            <span class="control-val" id="val-particles">Tinggi</span>
+          </div>
+          <select class="ctrl-select" id="ctrl-particles">
+            <option value="off">Mati</option>
+            <option value="low">Rendah</option>
+            <option value="medium">Sedang</option>
+            <option value="high" selected>Tinggi</option>
+            <option value="ultra">Ultra</option>
+          </select>
+        </div>
+
+        <div class="group-title">Post-Processing &amp; Warna</div>
+
+        <div class="toggle-row">
+          <div class="toggle-text">
+            Post-Processing Bloom
+            <small>Kilau HDR lampu sorot, jendela, buoy &amp; petir</small>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="ctrl-postProcessing" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Kekuatan Bloom</div>
+            <span class="control-val" id="val-bloomStrength">0.42</span>
+          </div>
+          <input type="range" id="ctrl-bloomStrength" min="0" max="1.2" step="0.02" value="0.42" />
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Eksposur (Exposure)</div>
+            <span class="control-val" id="val-exposure">1.08</span>
+          </div>
+          <input type="range" id="ctrl-exposure" min="0.65" max="1.65" step="0.02" value="1.08" />
+        </div>
+
+        <div class="group-title">Dinamika Badai</div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Tinggi Ombak Badai (Wave Scale)<small>Skala amplitudo 12 gelombang Gerstner</small></div>
+            <span class="control-val" id="val-waveScale">1.00x</span>
+          </div>
+          <input type="range" id="ctrl-waveScale" min="0.45" max="1.55" step="0.05" value="1.0" />
+        </div>
+
+        <div class="control-item">
+          <div class="control-label">
+            <div>Frekuensi Petir Otomatis</div>
+            <span class="control-val" id="val-lightningFreq">Normal</span>
+          </div>
+          <select class="ctrl-select" id="ctrl-lightningFreq">
+            <option value="off">Mati</option>
+            <option value="rare">Jarang</option>
+            <option value="normal" selected>Normal</option>
+            <option value="extreme">Badai Ekstrem</option>
+          </select>
+        </div>
+
+        <button class="drawer-btn lightning" id="btn-strike-now">
+          ⚡ Sambarkan Petir Sekarang
+        </button>
+      </div>
+
+      <div class="drawer-footer">
+        <button class="drawer-btn reset" id="btn-reset-settings">
+          ↺ Reset ke Default (High)
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Reveal button shown only in pure cinematic mode -->
+  <button class="action-btn" id="hud-reveal" title="Tampilkan HUD (H)">
+    👁 HUD <span class="kbd">H</span>
+  </button>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
